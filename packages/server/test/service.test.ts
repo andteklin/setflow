@@ -38,7 +38,15 @@ async function boot(dataFile: string) {
       command,
     });
   };
-  return { app, call, ok, command };
+  /** Which setlist entry is loaded, its status, and the source label of the current section. */
+  const where = async () => {
+    const { state, service } = await ok<LiveStatus>("GET", "/api/session");
+    const content = await ok<SessionContent>("GET", "/api/session/content");
+    const occurrence = state!.sequence.find((o) => o.id === state!.currentOccurrenceId);
+    const section = content.sections.find((s) => s.id === occurrence?.sectionId);
+    return { index: service?.index, status: state!.status, section: section?.sourceLabel ?? null };
+  };
+  return { app, call, ok, command, where };
 }
 
 describe("performing a setlist (issue #7)", () => {
@@ -112,8 +120,86 @@ describe("performing a setlist (issue #7)", () => {
 
     const back = await host.command({ type: "PREVIOUS" });
     assert.ok(back.accepted);
+    assert.notEqual(back.state.sessionId, nextSong.state.sessionId, "going back is a new session");
+    assert.deepEqual(await host.where(), { index: 0, status: "active", section: "Ending" }, "going back reopens the song where it ended");
+  });
+
+  it("goes back a song with PREVIOUS on a song's first section, to where that song ended", async () => {
+    await host.ok("POST", "/api/service/start", { setlistId: setlist.id, controllerId: MD });
+    for (let i = 0; i < 4; i++) await host.command({ type: "NEXT" }); // Verse 1, Ending, end, Second Wind
+    const intro = await host.command({ type: "NEXT" });
+    assert.equal(intro.state.status, "active", "Second Wind has started, on its Intro");
+
+    const back = await host.command({ type: "PREVIOUS" });
+    assert.ok(back.accepted);
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).title, "First Light (Example)");
+    assert.deepEqual(await host.where(), { index: 0, status: "active", section: "Ending" });
+  });
+
+  it("goes back to where a song was left mid-way, and keeps its live changes", async () => {
+    await host.ok("POST", "/api/service/start", { setlistId: setlist.id, controllerId: MD });
+    await host.command({ type: "NEXT" }); // Verse 1
+    const repeated = await host.command({ type: "REPEAT" });
+    assert.equal(repeated.state.liveDeviations.length, 1);
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 }); // Control's song list
+    await host.command({ type: "NEXT" }); // Intro
+
+    const back = await host.command({ type: "PREVIOUS" });
+    assert.deepEqual(await host.where(), { index: 0, status: "active", section: "Verse 1" });
+    assert.equal(back.state.currentOccurrenceId, repeated.state.currentOccurrenceId, "the same occurrence, not just the same section");
+    assert.equal(back.state.liveDeviations.length, 1, "the REPEAT is still part of the song");
+  });
+
+  it("goes back to a song that was never started at Ready", async () => {
+    await host.ok("POST", "/api/service/start", { setlistId: setlist.id, controllerId: MD, index: 1 });
+    await host.command({ type: "NEXT" }); // Intro
+    await host.command({ type: "PREVIOUS" });
+    assert.deepEqual(await host.where(), { index: 0, status: "ready", section: null });
+  });
+
+  it("still loads the next song fresh, at Ready, after going back", async () => {
+    await host.ok("POST", "/api/service/start", { setlistId: setlist.id, controllerId: MD });
+    for (let i = 0; i < 5; i++) await host.command({ type: "NEXT" }); // ... Second Wind, Intro
+    await host.command({ type: "PREVIOUS" }); // First Light, Ending
+    await host.command({ type: "NEXT" }); // end
+    await host.command({ type: "NEXT" });
+    assert.deepEqual(await host.where(), { index: 1, status: "ready", section: null }, "NEXT never resumes a song part-way");
+  });
+
+  it("steps back a section, not a song, past the first section", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    await host.command({ type: "NEXT" }); // Intro
+    await host.command({ type: "NEXT" }); // Chorus
+    const back = await host.command({ type: "PREVIOUS" });
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 1, "still Second Wind");
+    assert.equal(back.state.status, "active");
+  });
+
+  it("ends a vamp on the first section before going back a song", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    await host.command({ type: "NEXT" }); // Intro
+    await host.command({ type: "VAMP" });
+    const unvamp = await host.command({ type: "PREVIOUS" });
+    assert.equal(unvamp.state.vamping, false);
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 1, "the first press only ends the vamp");
+    await host.command({ type: "PREVIOUS" });
     assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 0);
-    assert.equal(back.state.status, "ready", "going back loads the song fresh, at Ready");
+  });
+
+  it("stays on the first section of the first song, and outside a setlist", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 0 });
+    await host.command({ type: "NEXT" }); // Verse 1
+    const first = await host.command({ type: "PREVIOUS" });
+    assert.ok(first.accepted);
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 0, "no song before the first");
+    assert.equal(first.state.status, "active");
+  });
+
+  it("lets a paired clicker go back a song from a first section too", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    assert.equal(host.app.live.conduct({ type: "NEXT" }, "keyboard"), null);
+    assert.equal(host.app.live.conduct({ type: "PREVIOUS" }, "keyboard"), null);
+    assert.equal(host.app.live.status().service?.index, 0);
   });
 
   it("jumps to any song from Control, conductor only", async () => {
@@ -192,6 +278,8 @@ describe("performing a setlist (issue #7)", () => {
     const next = await host.command({ type: "NEXT" });
     assert.ok(next.accepted);
     assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).title, "Second Wind (Example)");
+    await host.command({ type: "PREVIOUS" });
+    assert.deepEqual(await host.where(), { index: 0, status: "active", section: "Ending" }, "where songs were left survives a restart");
   });
 
   it("lets a clicker go back after the last song ends, without the MD restarting it (issue #12)", async () => {

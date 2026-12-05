@@ -63,8 +63,10 @@ Choose a setlist in Control View and press **Start setlist**. Every song is
 checked and frozen at that moment, so a broken map is reported before the
 service, and library edits made during it wait for the next one. NEXT on the
 last section ends the song as usual; **one more NEXT loads the next song** at
-Ready (Stage shows "NEXT SONG: …"). PREVIOUS before a song starts goes back
-one. The live panel lists every song for jumping directly. Clicking a setlist
+Ready (Stage shows "NEXT SONG: …"). **PREVIOUS at the start of a song** (at
+Ready, or on its first section) **goes back to the previous song where the band
+left it**, usually on its last section (at Ready if it was never started);
+anywhere later in the song it steps back one section. The live panel lists every song for jumping directly. Clicking a setlist
 entry in the sidebar lets you change its arrangement or key in place.
 
 ### Presentation clicker on the Stage computer

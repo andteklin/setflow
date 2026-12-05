@@ -33,6 +33,12 @@ export interface ServiceSnapshot {
   name: string;
   index: number;
   items: ServiceItemPin[];
+  /**
+   * Where the band left each entry it has played, by `itemId`, so PREVIOUS can
+   * go back to a song where it was left rather than restart it. Entries never
+   * started have none, and neither do snapshots from before this existed.
+   */
+  left?: Record<string, PerformanceState>;
 }
 
 export interface RecoverySnapshot {
