@@ -69,6 +69,11 @@ a clicker here**, then press **Allow** under *Clicker devices* in Control
 View. That device can then send NEXT and PREVIOUS only; the MD stays the one
 conductor and can remove it at any time.
 
+The **PREVIOUS** and **NEXT** buttons under the Stage chart work the same way:
+they move the whole band, not just that screen, so every display stays on the
+section the MD is on. They are greyed out until that screen is conducting or
+allowed as a clicker.
+
 ### Comments in charts
 
 - `{comment: Build here}` or `{ci: …}` inside a section is shown to the band.

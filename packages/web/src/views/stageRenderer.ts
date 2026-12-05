@@ -8,7 +8,6 @@ import {
   serviceView,
   type DisplayMode,
 } from "../chart";
-import type { SectionOccurrence } from "@setflow/core";
 import { h, mount } from "../dom";
 import type { LiveSnapshot } from "../live";
 import { sectionMap } from "../sectionMap";
@@ -23,31 +22,33 @@ export interface StageRenderer {
   /** Render the latest network-delivered snapshot. */
   render(snapshot: LiveSnapshot): void;
 
-  /** Change what is shown (chords or lyrics only) and redraw the last snapshot. Keeps any local verse position. */
+  /** Change what is shown (chords or lyrics only) and redraw the last snapshot. */
   setDisplay(display: DisplayMode): void;
-
-  /** Step this display one occurrence back. Local only; a no-op unless `localNavigation` is on. */
-  previous(): void;
-
-  /** Step this display one occurrence forward. Local only; a no-op unless `localNavigation` is on. */
-  next(): void;
-
-  /** Jump back to the occurrence the MD is on. Local only; a no-op unless `localNavigation` is on. */
-  returnToCurrent(): void;
 
   /** Remove event listeners and release renderer resources. */
   dispose(): void;
 }
 
+export interface StageNavigation {
+  /** Send NEXT or PREVIOUS for the whole band, through the same path as a clicker. */
+  send(type: "NEXT" | "PREVIOUS"): void;
+
+  /** Whether this screen may send right now: it is conducting, or the MD approved it as an input. */
+  allowed(): boolean;
+}
+
 export interface StageRendererOptions {
   /**
-   * Let this display look at other occurrences of the song than the one the
-   * MD is on (issue #20). It never sends a command: the position is local to
-   * this screen and snaps back whenever the MD moves or the session changes.
-   * Off by default, so the Control View tab always follows the MD.
+   * Show PREVIOUS / NEXT buttons under the chart (issue #20). They move the
+   * band, not this screen: a Stage display always mirrors the MD so the whole
+   * band stays on the same section. Omitted by the Control View tab, which
+   * has its own transport.
    */
-  localNavigation?: boolean;
+  navigation?: StageNavigation;
 }
+
+/** Shown on the PREVIOUS / NEXT buttons while this screen may not send. */
+const NAVIGATION_LOCKED_HINT = "Ask the MD to allow this screen: move the mouse and choose “Use a clicker here”";
 
 /**
  * Shared Stage display renderer.
@@ -55,11 +56,12 @@ export interface StageRendererOptions {
  * Used by both Stage View clients and the Control View Stage View tab.
  * Receives the same LiveSnapshot supplied by LiveClient, ensuring that
  * both displays use the same session state, content and rendering logic.
+ * It always shows the MD's position, never a position of its own.
  *
  * This renderer does not:
  * - Establish network connections.
  * - Fetch or reconstruct song lyrics.
- * - Control the performance.
+ * - Decide performance commands (navigation buttons call `options.navigation`).
  * - Handle clicker input.
  * - Persist display preferences.
  */
@@ -67,7 +69,6 @@ export function stageRenderer(
   initialDisplay: DisplayMode = "chords",
   options: StageRendererOptions = {},
 ): StageRenderer {
-  const localNavigation = options.localNavigation === true;
   let display = initialDisplay;
 
   // These elements persist across renders so the section map retains its
@@ -81,43 +82,6 @@ export function stageRenderer(
   let resizeFrame = 0;
   let lastSnapshot: LiveSnapshot | null = null;
 
-  // Local navigation state (only used when `localNavigation` is on).
-  let localOccurrenceId: string | null = null;
-  let controllerOccurrenceId: string | null = null;
-  let currentSessionId: string | null = null;
-
-  /** The occurrences of the loaded song, in play order. */
-  const songOccurrences = (snap: LiveSnapshot): SectionOccurrence[] => {
-    const content = snap.content;
-    const sequence = snap.status?.state?.sequence;
-    if (!content || !sequence) return [];
-    return sequence.filter((occ) =>
-      content.sections.some((section) => section.id === occ.sectionId),
-    );
-  };
-
-  const navigate = (direction: -1 | 1): void => {
-    if (!localNavigation || disposed || !lastSnapshot) return;
-
-    const occurrences = songOccurrences(lastSnapshot);
-    const index = occurrences.findIndex((occ) => occ.id === localOccurrenceId);
-    if (index < 0) return;
-
-    const target = Math.max(0, Math.min(occurrences.length - 1, index + direction));
-    localOccurrenceId = occurrences[target].id;
-    render(lastSnapshot);
-  };
-
-  const returnToCurrent = (): void => {
-    if (!localNavigation || disposed || !lastSnapshot) return;
-
-    const controllerId = lastSnapshot.status?.state?.currentOccurrenceId;
-    if (!controllerId) return;
-
-    localOccurrenceId = controllerId;
-    render(lastSnapshot);
-  };
-
   const render = (snap: LiveSnapshot): void => {
     if (disposed) return;
     lastSnapshot = snap;
@@ -126,60 +90,25 @@ export function stageRenderer(
     const view = liveView(state, snap.content);
     const service = serviceView(snap.status);
 
-    // What the chart, repetition label and next-section preview describe.
-    // By default that is whatever the MD is on; with local navigation, it is
-    // this screen's own position.
-    let current = view.current;
-    let next = view.next;
-    let repetition = view.repetition;
+    // Always the MD's position, so every Stage screen shows the same thing.
+    const { current, next, repetition } = view;
+
+    // PREVIOUS / NEXT for the whole band (issue #20). The host decides what a
+    // press does at the edges (start, next song, reopen an ended song), as it
+    // does for the MD's own buttons and clickers, and reports any refusal.
     let navigation: HTMLElement | null = null;
 
-    if (localNavigation) {
-      // Snap back to the MD whenever the MD moves or the session changes.
-      const sessionId = snap.content?.sessionId ?? null;
-      const controllerId = state?.currentOccurrenceId ?? null;
-
-      if (sessionId !== currentSessionId || controllerId !== controllerOccurrenceId) {
-        currentSessionId = sessionId;
-        controllerOccurrenceId = controllerId;
-        localOccurrenceId = controllerId;
-      }
-
-      const sections = new Map(snap.content?.sections.map((s) => [s.id, s]) ?? []);
-      const resolve = (occ: SectionOccurrence | undefined) => {
-        const section = occ && sections.get(occ.sectionId);
-        return occ && section ? { occ, section } : null;
-      };
-
-      const occurrences = songOccurrences(snap);
-      const index = occurrences.findIndex((occ) => occ.id === localOccurrenceId);
-
-      // Without a local position (nothing started yet), show what the MD shows.
-      if (index >= 0) {
-        current = resolve(occurrences[index]);
-        next = resolve(occurrences[index + 1]);
-        const occ = occurrences[index];
-        repetition = occ.repetitionCount > 1 ? `${occ.repetitionIndex + 1}/${occ.repetitionCount}` : "";
-      }
+    if (options.navigation) {
+      const { send, allowed } = options.navigation;
+      const permitted = allowed();
+      const locked = !snap.connected || !snap.content || !permitted;
+      const hint = permitted ? undefined : NAVIGATION_LOCKED_HINT;
 
       navigation = h(
         "div",
         { class: "stage-navigation" },
-        h("button", { class: "stage-previous", disabled: index <= 0, onclick: () => navigate(-1) }, "PREVIOUS"),
-        h(
-          "button",
-          {
-            class: "stage-return",
-            disabled: !controllerOccurrenceId || localOccurrenceId === controllerOccurrenceId,
-            onclick: returnToCurrent,
-          },
-          "CURRENT VERSE",
-        ),
-        h(
-          "button",
-          { class: "stage-next-button", disabled: index < 0 || index >= occurrences.length - 1, onclick: () => navigate(1) },
-          "NEXT",
-        ),
+        h("button", { class: "stage-previous", disabled: locked, title: hint, onclick: () => send("PREVIOUS") }, "PREVIOUS"),
+        h("button", { class: "stage-next-button", disabled: locked, title: hint, onclick: () => send("NEXT") }, "NEXT"),
       );
     }
 
@@ -370,7 +299,7 @@ export function stageRenderer(
 
         chart,
 
-        // Local verse navigation (issue #20); absent unless enabled.
+        // Band PREVIOUS / NEXT (issue #20); absent unless enabled.
         navigation,
       ),
       side,
@@ -413,10 +342,6 @@ export function stageRenderer(
       display = mode;
       if (lastSnapshot) render(lastSnapshot);
     },
-
-    previous: () => navigate(-1),
-    next: () => navigate(1),
-    returnToCurrent,
 
     dispose(): void {
       if (disposed) return;

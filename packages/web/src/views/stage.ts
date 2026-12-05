@@ -23,9 +23,11 @@ interface StagePrefs {
 /**
  * Band display (spec §21): song map, current section, exact variant,
  * repetition or vamp, next section, key and MD cues. It shows band state and
- * never decides it. A presentation clicker plugged into this computer can
- * send NEXT and PREVIOUS (issue #4), but only when this browser is the
- * conductor or the MD has approved it as an input; the host stays in charge.
+ * never decides it. A presentation clicker plugged into this computer, or the
+ * on-screen PREVIOUS / NEXT buttons, can send NEXT and PREVIOUS for the band
+ * (issues #4, #20), but only when this browser is the conductor or the MD has
+ * approved it as an input; the host stays in charge. The screen never browses
+ * on its own: it always mirrors the MD so the whole band stays in sync.
  *
  * Layout follows the window (issue #14): in portrait the next section sits
  * below the chart; in landscape, to its right.
@@ -43,9 +45,26 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
     save("setflow.stage", prefs);
   }
 
-  // Shared Stage renderer. Unlike the Control View tab, this screen can look
-  // at other verses without moving the band (issue #20).
-  const renderer = stageRenderer(prefs.display, { localNavigation: true });
+  // May this screen move the band? Only when this browser is conducting or
+  // the MD approved it as an input; the MD stays the one conductor.
+  const allowed = () => live.isConductor || live.isPairedInput;
+
+  // NEXT / PREVIOUS for the whole band, from a clicker key or the on-screen
+  // buttons. Nothing is local to this screen: a Stage display always mirrors
+  // the MD, so the whole band stays on the same section (issue #20).
+  const send = (type: "NEXT" | "PREVIOUS") => {
+    if (live.isConductor) {
+      live.command({ type }).then(
+        (ack) => !ack.accepted && flash(ack.message),
+        (err: Error) => flash(err.message),
+      );
+    } else if (live.isPairedInput) {
+      void live.input(type).then((why) => why && flash(why));
+    }
+  };
+
+  // Shared Stage renderer, with PREVIOUS / NEXT buttons under the chart.
+  const renderer = stageRenderer(prefs.display, { navigation: { send, allowed } });
 
   const corner = h("div", { class: "stage-input" });
 
@@ -122,7 +141,7 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
     renderCorner(live.current);
   };
 
-  // Changing display mode redraws the same renderer, keeping the local verse position.
+  // Changing display mode redraws the same renderer.
   const setDisplay = (display: DisplayMode) => {
     prefs.display = display;
     save("setflow.stage", prefs);
@@ -130,26 +149,15 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
     renderCorner(live.current);
   };
 
-  // Keyboard handling. Forward/back keys (a presentation clicker's) move only
-  // this display; Enter returns it to the MD's verse. Nothing is sent to the MD.
+  // Clicker keyboard handling: forward/back keys conduct on behalf of the MD (issue #4).
   const onKey = (e: KeyboardEvent) => {
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-
-    if (e.key === "Enter") {
-      e.preventDefault();
-      renderer.returnToCurrent();
-      return;
-    }
-
     const type = CLICKER_KEYS[e.key];
 
-    if (!type) return;
+    if (!type || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
 
-    if (live.isConductor || live.isPairedInput) {
+    if (allowed()) {
       e.preventDefault();
-
-      if (type === "NEXT") renderer.next();
-      else renderer.previous();
+      send(type);
     }
   };
 
