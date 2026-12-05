@@ -22,9 +22,33 @@ export interface StageRenderer {
   /** Render the latest network-delivered snapshot. */
   render(snapshot: LiveSnapshot): void;
 
+  /** Change what is shown (chords or lyrics only) and redraw the last snapshot. */
+  setDisplay(display: DisplayMode): void;
+
   /** Remove event listeners and release renderer resources. */
   dispose(): void;
 }
+
+export interface StageNavigation {
+  /** Send NEXT or PREVIOUS for the whole band, through the same path as a clicker. */
+  send(type: "NEXT" | "PREVIOUS"): void;
+
+  /** Whether this screen may send right now: it is conducting, or the MD approved it as an input. */
+  allowed(): boolean;
+}
+
+export interface StageRendererOptions {
+  /**
+   * Show PREVIOUS / NEXT buttons under the chart (issue #20). They move the
+   * band, not this screen: a Stage display always mirrors the MD so the whole
+   * band stays on the same section. Omitted by the Control View tab, which
+   * has its own transport.
+   */
+  navigation?: StageNavigation;
+}
+
+/** Shown on the PREVIOUS / NEXT buttons while this screen may not send. */
+const NAVIGATION_LOCKED_HINT = "Ask the MD to allow this screen: move the mouse and choose “Use a clicker here”";
 
 /**
  * Shared Stage display renderer.
@@ -32,17 +56,21 @@ export interface StageRenderer {
  * Used by both Stage View clients and the Control View Stage View tab.
  * Receives the same LiveSnapshot supplied by LiveClient, ensuring that
  * both displays use the same session state, content and rendering logic.
+ * It always shows the MD's position, never a position of its own.
  *
  * This renderer does not:
  * - Establish network connections.
  * - Fetch or reconstruct song lyrics.
- * - Control the performance.
+ * - Decide performance commands (navigation buttons call `options.navigation`).
  * - Handle clicker input.
- * - Manage display preferences.
+ * - Persist display preferences.
  */
 export function stageRenderer(
-  display: DisplayMode = "chords",
+  initialDisplay: DisplayMode = "chords",
+  options: StageRendererOptions = {},
 ): StageRenderer {
+  let display = initialDisplay;
+
   // These elements persist across renders so the section map retains its
   // scroll position and internal state.
   const top = h("header", { class: "stage-top" });
@@ -52,13 +80,37 @@ export function stageRenderer(
 
   let disposed = false;
   let resizeFrame = 0;
+  let lastSnapshot: LiveSnapshot | null = null;
 
   const render = (snap: LiveSnapshot): void => {
     if (disposed) return;
+    lastSnapshot = snap;
 
     const state = snap.status?.state ?? null;
     const view = liveView(state, snap.content);
     const service = serviceView(snap.status);
+
+    // Always the MD's position, so every Stage screen shows the same thing.
+    const { current, next, repetition } = view;
+
+    // PREVIOUS / NEXT for the whole band (issue #20). The host decides what a
+    // press does at the edges (start, next song, reopen an ended song), as it
+    // does for the MD's own buttons and clickers, and reports any refusal.
+    let navigation: HTMLElement | null = null;
+
+    if (options.navigation) {
+      const { send, allowed } = options.navigation;
+      const permitted = allowed();
+      const locked = !snap.connected || !snap.content || !permitted;
+      const hint = permitted ? undefined : NAVIGATION_LOCKED_HINT;
+
+      navigation = h(
+        "div",
+        { class: "stage-navigation" },
+        h("button", { class: "stage-previous", disabled: locked, title: hint, onclick: () => send("PREVIOUS") }, "PREVIOUS"),
+        h("button", { class: "stage-next-button", disabled: locked, title: hint, onclick: () => send("NEXT") }, "NEXT"),
+      );
+    }
 
     // Update the section map using the same authoritative state and
     // content that Stage View receives.
@@ -85,7 +137,7 @@ export function stageRenderer(
     );
 
     // Preview the opening lines of the next section.
-    const preview = view.next
+    const preview = next
       ? h(
           "div",
           { class: "stage-next-preview" },
@@ -93,8 +145,8 @@ export function stageRenderer(
             previewLines(
               occurrenceLines(
                 snap.content,
-                view.next.occ,
-                view.next.section,
+                next.occ,
+                next.section,
               ),
               PREVIEW_LINES,
             ),
@@ -130,11 +182,11 @@ export function stageRenderer(
           "div",
           null,
           h("span", { class: "muted" }, "EXIT TO: "),
-          occurrenceText(view.next?.section, view.next?.occ) || "END",
+          occurrenceText(next?.section, next?.occ) || "END",
         ),
         preview,
       );
-    } else if (view.next) {
+    } else if (next) {
       side = h(
         "aside",
         { class: "stage-next" },
@@ -146,7 +198,7 @@ export function stageRenderer(
             { class: "muted" },
             view.status === "ready" ? "FIRST: " : "NEXT: ",
           ),
-          occurrenceText(view.next.section, view.next.occ),
+          occurrenceText(next.section, next.occ),
         ),
         preview,
       );
@@ -193,20 +245,20 @@ export function stageRenderer(
         h(
           "span",
           null,
-          view.current?.section.sourceLabel.toUpperCase() ?? "",
+          current?.section.sourceLabel.toUpperCase() ?? "",
         ),
-        view.repetition && !view.vamping
-          ? h("span", { class: "stage-rep" }, view.repetition)
+        repetition && !view.vamping
+          ? h("span", { class: "stage-rep" }, repetition)
           : null,
       );
 
-      if (view.current) {
+      if (current) {
         chart.append(
           renderLines(
             occurrenceLines(
               snap.content,
-              view.current.occ,
-              view.current.section,
+              current.occ,
+              current.section,
             ),
             view.semitones,
             { mode: display, key: view.key },
@@ -246,6 +298,9 @@ export function stageRenderer(
           : null,
 
         chart,
+
+        // Band PREVIOUS / NEXT (issue #20); absent unless enabled.
+        navigation,
       ),
       side,
     );
@@ -280,6 +335,12 @@ export function stageRenderer(
     render(snapshot: LiveSnapshot): void {
       if (disposed) return;
       render(snapshot);
+    },
+
+    setDisplay(mode: DisplayMode): void {
+      if (disposed) return;
+      display = mode;
+      if (lastSnapshot) render(lastSnapshot);
     },
 
     dispose(): void {

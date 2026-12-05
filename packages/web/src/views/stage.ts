@@ -23,9 +23,11 @@ interface StagePrefs {
 /**
  * Band display (spec §21): song map, current section, exact variant,
  * repetition or vamp, next section, key and MD cues. It shows band state and
- * never decides it. A presentation clicker plugged into this computer can
- * send NEXT and PREVIOUS (issue #4), but only when this browser is the
- * conductor or the MD has approved it as an input; the host stays in charge.
+ * never decides it. A presentation clicker plugged into this computer, or the
+ * on-screen PREVIOUS / NEXT buttons, can send NEXT and PREVIOUS for the band
+ * (issues #4, #20), but only when this browser is the conductor or the MD has
+ * approved it as an input; the host stays in charge. The screen never browses
+ * on its own: it always mirrors the MD so the whole band stays in sync.
  *
  * Layout follows the window (issue #14): in portrait the next section sits
  * below the chart; in landscape, to its right.
@@ -43,8 +45,26 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
     save("setflow.stage", prefs);
   }
 
-  // Shared Stage renderer.
-  const renderer = stageRenderer(prefs.display);
+  // May this screen move the band? Only when this browser is conducting or
+  // the MD approved it as an input; the MD stays the one conductor.
+  const allowed = () => live.isConductor || live.isPairedInput;
+
+  // NEXT / PREVIOUS for the whole band, from a clicker key or the on-screen
+  // buttons. Nothing is local to this screen: a Stage display always mirrors
+  // the MD, so the whole band stays on the same section (issue #20).
+  const send = (type: "NEXT" | "PREVIOUS") => {
+    if (live.isConductor) {
+      live.command({ type }).then(
+        (ack) => !ack.accepted && flash(ack.message),
+        (err: Error) => flash(err.message),
+      );
+    } else if (live.isPairedInput) {
+      void live.input(type).then((why) => why && flash(why));
+    }
+  };
+
+  // Shared Stage renderer, with PREVIOUS / NEXT buttons under the chart.
+  const renderer = stageRenderer(prefs.display, { navigation: { send, allowed } });
 
   const corner = h("div", { class: "stage-input" });
 
@@ -121,42 +141,23 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
     renderCorner(live.current);
   };
 
-  // Changing display mode updates the shared renderer.
+  // Changing display mode redraws the same renderer.
   const setDisplay = (display: DisplayMode) => {
     prefs.display = display;
     save("setflow.stage", prefs);
-
-    // Recreate the renderer so the selected display mode is applied.
-    renderer.dispose();
-
-    const replacement = stageRenderer(display);
-    replacement.render(live.current);
-
-    mount(root, replacement.el, corner);
-
-    // Keep the active renderer reference updated.
-    activeRenderer = replacement;
+    renderer.setDisplay(display);
+    renderCorner(live.current);
   };
 
-  let activeRenderer = renderer;
-
-  // Clicker keyboard handling.
+  // Clicker keyboard handling: forward/back keys conduct on behalf of the MD (issue #4).
   const onKey = (e: KeyboardEvent) => {
     const type = CLICKER_KEYS[e.key];
 
     if (!type || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
 
-    if (live.isConductor) {
+    if (allowed()) {
       e.preventDefault();
-
-      live.command({ type }).then(
-        (ack) => !ack.accepted && flash(ack.message),
-        (err: Error) => flash(err.message),
-      );
-    } else if (live.isPairedInput) {
-      e.preventDefault();
-
-      void live.input(type).then((why) => why && flash(why));
+      send(type);
     }
   };
 
@@ -184,7 +185,7 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
   // Both the Stage renderer and clicker controls receive the same snapshot.
   const render = (snap: LiveSnapshot) => {
     renderCorner(snap);
-    activeRenderer.render(snap);
+    renderer.render(snap);
   };
 
   const unsubscribe = live.subscribe(render);
@@ -192,7 +193,7 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
   return () => {
     unsubscribe();
 
-    activeRenderer.dispose();
+    renderer.dispose();
 
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("mousemove", onMouse);
