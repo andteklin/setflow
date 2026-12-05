@@ -1,6 +1,7 @@
 
-import { type DisplayMode } from "../chart";
+import { liveView, type DisplayMode } from "../chart";
 import { api, clientId } from "../api";
+import { capoPicker, savedCapo } from "../capo";
 import { h, load, mount, save } from "../dom";
 import type { LiveClient, LiveSnapshot } from "../live";
 import { stageRenderer } from "./stageRenderer";
@@ -63,8 +64,11 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
     }
   };
 
+  // This tab's capo for the loaded song (issue #31), like its display mode.
+  const capo = () => savedCapo(live.current.content?.songId);
+
   // Shared Stage renderer, with PREVIOUS / NEXT buttons under the chart.
-  const renderer = stageRenderer(prefs.display, { navigation: { send, allowed } });
+  const renderer = stageRenderer(prefs.display, { navigation: { send, allowed }, capo });
 
   const corner = h("div", { class: "stage-input" });
 
@@ -103,6 +107,19 @@ export function stageView(root: HTMLElement, live: LiveClient): () => void {
         option("chords", "Lyrics + chords"),
         option("lyrics", "Lyrics only"),
       ),
+
+      // Capo applies to chords; lyrics-only has none to move.
+      prefs.display === "chords"
+        ? capoPicker(
+            snap.content?.songId,
+            liveView(snap.status?.state ?? null, snap.content).key,
+            () => {
+              renderCorner(live.current);
+              renderer.render(live.current);
+            },
+            "stage-capo-picker",
+          )
+        : null,
 
       note
         ? h("span", null, note)

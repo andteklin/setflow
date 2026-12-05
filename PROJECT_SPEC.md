@@ -1031,6 +1031,8 @@ Example:
 
 SetFlow Stage View displays band state from the Performance Engine: current occurrence, exact section variant, repetition, next section (or vamp exit), performance key, and MD cues. It remains independent from Presenter, congregation slides, and the slides operator; a slide change never changes SetFlow state in MVP.
 
+A Stage screen may apply its own capo, as in Musician View (§22): its chords show capo shapes and its header shows "CAPO 3 · D" beside the sounding key. Like the display mode, it belongs to that browser tab alone, and the Control View's Stage tab never applies one.
+
 Stage View should be optimized for portrait displays such as 24", 27", 32", and 43" monitors.
 
 Typical resolution:
@@ -1087,6 +1089,7 @@ Musicians may independently control:
 - scroll position
 - zoom/font size
 - light/dark mode
+- capo (issue #31): chords shown as the shapes to play with a capo on fret 1–11, spelled for the shape key (F with capo 3 shows D shapes). It belongs to that browser tab alone (other tabs on the same device keep their own), is remembered per song through reloads of the tab, is never sent to the host, and never changes the performance key; the sounding key stays visible with a "Capo 3 · D" note.
 
 Authoritative content and Performance State remain controlled by the host. Synchronize current song, occurrence, next section, repetitions, deviations, key, and cues—not personal scroll position. A persistent live indicator remains visible while browsing, and **Return to Live** restores following the current occurrence. Personal display preferences never issue performance commands.
 

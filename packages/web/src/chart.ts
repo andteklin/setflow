@@ -1,4 +1,4 @@
-import { keyAccidental, semitoneDistance, transposeChartLine, type ChartLine, type PerformanceState, type SectionOccurrence } from "@setflow/core";
+import { capoKey, keyAccidental, semitoneDistance, transposeChartLine, type ChartLine, type PerformanceState, type SectionOccurrence } from "@setflow/core";
 import type { LiveStatus, SessionContent } from "@setflow/server/protocol";
 import { h } from "./dom";
 import { largestFit } from "./fit";
@@ -55,6 +55,27 @@ export function liveView(state: PerformanceState | null, content: SessionContent
     key: state.performanceKey,
     semitones: transposition(content, state),
   };
+}
+
+/** The highest capo fret offered (issue #31); 0 is no capo. Up to 11 reaches every shape key. */
+export const MAX_CAPO = 11;
+
+/**
+ * What a capo'd player reads (issue #31): the chords moved down `capo`
+ * semitones from what sounds, spelled for the shape key. Only this device
+ * sees it; the performance key and every other screen are unchanged.
+ */
+export function withCapo(view: Pick<LiveView, "key" | "semitones">, capo: number): { key: string; semitones: number } {
+  if (!capo) return { key: view.key, semitones: view.semitones };
+  return { key: view.key ? capoKey(view.key, capo) : "", semitones: view.semitones - capo };
+}
+
+/** The capo choices for a key: "No capo", "Capo 3 · D", … (just "Capo 3" when the key is unknown). */
+export function capoChoices(key: string): Array<{ capo: number; label: string }> {
+  return Array.from({ length: MAX_CAPO + 1 }, (_, capo) => ({
+    capo,
+    label: capo === 0 ? "No capo" : key ? `Capo ${capo} · ${capoKey(key, capo)}` : `Capo ${capo}`,
+  }));
 }
 
 /** What a display shows (issue #18): chords over the lyrics, or the lyrics alone. */

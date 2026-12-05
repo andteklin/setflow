@@ -30,6 +30,13 @@ On the LAN: http://192.168.0.126:5280  (Stage: /#/stage, Musician: /#/musician)
   the mouse (or tap) to choose **Lyrics + chords** or **Lyrics only** for that
   screen, or open `#/stage?display=lyrics` to fix it.
 - **Musician** — open on each musician's phone or tablet using the LAN address.
+- **Capo** — a guitarist can pick a capo fret on a Stage screen (in the same
+  mouse-move panel) or the Musician view (in the toolbar). That tab then shows
+  the chord shapes to play, for example **CAPO 3 · D** when the song is in F.
+  Like Lyrics + chords / Lyrics only, the choice belongs to that browser tab
+  alone: other tabs on the same computer keep their own. It is remembered for
+  that song through a reload of the tab and never changes the key for anyone
+  else; the sounding key stays visible beside it.
 
 The library is stored in `~/.setflow/setflow.db` (SQLite). Set `SETFLOW_DATA`
 to use another folder and `SETFLOW_PORT` for another port. If the host

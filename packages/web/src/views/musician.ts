@@ -1,4 +1,5 @@
-import { liveView, occurrenceLines, occurrenceText, renderLines, serviceView } from "../chart";
+import { capoPicker, savedCapo } from "../capo";
+import { liveView, occurrenceLines, occurrenceText, renderLines, serviceView, withCapo } from "../chart";
 import { h, load, mount, save } from "../dom";
 import type { LiveClient, LiveSnapshot } from "../live";
 
@@ -10,7 +11,8 @@ interface Prefs {
 /**
  * The whole chronological chart on a musician's own device (spec §22).
  * Follows the band until the musician scrolls; Return to Live resumes
- * following. Personal zoom, theme and scroll never reach the host.
+ * following. Personal zoom, theme, capo (issue #31) and scroll never reach
+ * the host.
  */
 export function musicianView(root: HTMLElement, live: LiveClient): () => void {
   document.body.dataset.view = "musician";
@@ -74,8 +76,11 @@ export function musicianView(root: HTMLElement, live: LiveClient): () => void {
   const render = (snap: LiveSnapshot) => {
     const state = snap.status?.state ?? null;
     const view = liveView(state, snap.content);
+    // This tab's capo for the loaded song: chords show the shapes to play.
+    const capo = savedCapo(snap.content?.songId);
+    const shapes = withCapo(view, capo);
 
-    const signature = state && snap.content ? `${state.sessionId}|${state.performanceKey}|${state.sequence.map((o) => o.id).join(",")}` : "";
+    const signature = state && snap.content ? `${state.sessionId}|${state.performanceKey}|${capo}|${state.sequence.map((o) => o.id).join(",")}` : "";
     if (signature !== renderedFor) {
       renderedFor = signature;
       const sections = new Map(snap.content?.sections.map((s) => [s.id, s]) ?? []);
@@ -94,7 +99,7 @@ export function musicianView(root: HTMLElement, live: LiveClient): () => void {
                   occ.origin === "live" ? h("span", { class: "tag" }, "live") : null,
                   h("span", { class: "occ-badge" }),
                 ),
-                renderLines(occurrenceLines(snap.content, occ, section), view.semitones, { key: view.key }),
+                renderLines(occurrenceLines(snap.content, occ, section), shapes.semitones, { key: shapes.key }),
               );
             })
           : h("p", { class: "empty" }, snap.status?.recovery ? "Waiting for the MD to resume the performance…" : "Waiting for the MD to start a song…"),
@@ -128,7 +133,10 @@ export function musicianView(root: HTMLElement, live: LiveClient): () => void {
             "div",
             { class: "bar-title" },
             h("strong", null, snap.content?.title ?? "SetFlow"),
-            view.key ? h("span", { class: "key-pill" }, view.key) : null,
+            view.key ? h("span", { class: "key-pill", title: capo ? "Sounding key" : undefined }, view.key) : null,
+            capo
+              ? h("span", { class: "capo-pill", title: "Capo in this tab only" }, shapes.key ? `Capo ${capo} · ${shapes.key}` : `Capo ${capo}`)
+              : null,
             service.position ? h("span", { class: "muted small" }, service.position) : null,
           ),
           h(
@@ -149,6 +157,10 @@ export function musicianView(root: HTMLElement, live: LiveClient): () => void {
           h(
             "div",
             { class: "bar-tools" },
+            capoPicker(snap.content?.songId, view.key, () => {
+              render(live.current);
+              if (following) followCurrent(false);
+            }),
             h("button", {
               title: "Smaller",
               onclick: () => {
