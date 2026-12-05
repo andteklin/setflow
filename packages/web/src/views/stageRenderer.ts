@@ -238,6 +238,9 @@ export function stageRenderer(
 
     // Current section and lyrics chart.
     const chart = h("div", { class: "stage-chart" });
+    // Each render replaces the chart: watch only the new one, so replaced
+    // charts are not kept alive by the observer until dispose.
+    if (chartElement) resizeObserver.unobserve(chartElement);
     chartElement = chart;
     resizeObserver.observe(chart);
 
