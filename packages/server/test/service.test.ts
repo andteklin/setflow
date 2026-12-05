@@ -116,6 +116,55 @@ describe("performing a setlist (issue #7)", () => {
     assert.equal(back.state.status, "ready", "going back loads the song fresh, at Ready");
   });
 
+  it("goes back a song with PREVIOUS on a song's first section", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    const intro = await host.command({ type: "NEXT" });
+    assert.equal(intro.state.status, "active", "Second Wind has started, on its Intro");
+
+    const back = await host.command({ type: "PREVIOUS" });
+    assert.ok(back.accepted);
+    const status = await host.ok<LiveStatus>("GET", "/api/session");
+    assert.equal(status.service?.index, 0);
+    assert.equal(status.title, "First Light (Example)");
+    assert.equal(back.state.status, "ready", "the previous song loads fresh, at Ready, as from Ready");
+  });
+
+  it("steps back a section, not a song, past the first section", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    await host.command({ type: "NEXT" }); // Intro
+    await host.command({ type: "NEXT" }); // Chorus
+    const back = await host.command({ type: "PREVIOUS" });
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 1, "still Second Wind");
+    assert.equal(back.state.status, "active");
+  });
+
+  it("ends a vamp on the first section before going back a song", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    await host.command({ type: "NEXT" }); // Intro
+    await host.command({ type: "VAMP" });
+    const unvamp = await host.command({ type: "PREVIOUS" });
+    assert.equal(unvamp.state.vamping, false);
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 1, "the first press only ends the vamp");
+    await host.command({ type: "PREVIOUS" });
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 0);
+  });
+
+  it("stays on the first section of the first song, and outside a setlist", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 0 });
+    await host.command({ type: "NEXT" }); // Verse 1
+    const first = await host.command({ type: "PREVIOUS" });
+    assert.ok(first.accepted);
+    assert.equal((await host.ok<LiveStatus>("GET", "/api/session")).service?.index, 0, "no song before the first");
+    assert.equal(first.state.status, "active");
+  });
+
+  it("lets a paired clicker go back a song from a first section too", async () => {
+    await host.ok("POST", "/api/service/song", { controllerId: MD, index: 1 });
+    assert.equal(host.app.live.conduct({ type: "NEXT" }, "keyboard"), null);
+    assert.equal(host.app.live.conduct({ type: "PREVIOUS" }, "keyboard"), null);
+    assert.equal(host.app.live.status().service?.index, 0);
+  });
+
   it("jumps to any song from Control, conductor only", async () => {
     assert.equal((await host.call("POST", "/api/service/song", { controllerId: "someone-else", index: 1 })).status, 403);
     assert.equal((await host.call("POST", "/api/service/song", { controllerId: MD, index: 5 })).status, 400);

@@ -44,8 +44,9 @@ interface Pin extends PinnedContent {
  *
  * A setlist can be performed as one service (issue #7). Every entry is
  * pinned when the setlist starts, and the gateway moves between them: NEXT
- * after a song has ended loads the next song at Ready, and PREVIOUS at Ready
- * goes back one. Each song is still its own session with its own id.
+ * after a song has ended loads the next song at Ready, and PREVIOUS at the
+ * start of a song (Ready or its first section) goes back one. Each song is
+ * still its own session with its own id.
  */
 export class LiveHost {
   private session: PerformanceSession | null = null;
@@ -299,10 +300,13 @@ export class LiveHost {
 
   /**
    * Move between setlist songs through the command gateway, so web keys, a
-   * clicker, MIDI and paired inputs all get it. Only two transitions qualify:
-   * NEXT once the song has ended, and PREVIOUS before it has started. The
-   * envelope must pass the same session, controller and revision checks as
-   * any other command; otherwise it falls through and is rejected normally.
+   * clicker, MIDI and paired inputs all get it. Only these transitions qualify:
+   * NEXT once the song has ended, and PREVIOUS at the very start of a song,
+   * either at Ready or on its first section (unless vamping there, when
+   * PREVIOUS first just ends the vamp). The previous song loads fresh, at
+   * Ready. The envelope must pass the same session, controller and revision
+   * checks as any other command; otherwise it falls through and is handled
+   * as a normal command.
    */
   private changeSong(envelope: CommandEnvelope): CommandAck | null {
     if (this.lastSongChange?.commandId === envelope.commandId) {
@@ -313,8 +317,11 @@ export class LiveHost {
     const { state } = session;
     if (!service) return null;
     const type = envelope.command.type;
+    const onFirstSection =
+      state.status === "active" && !state.vamping && state.sequence.findIndex((o) => o.id === state.currentOccurrenceId) === 0;
+    const atStart = state.status === "ready" || onFirstSection;
     const target =
-      state.status === "ended" && type === "NEXT" ? service.index + 1 : state.status === "ready" && type === "PREVIOUS" ? service.index - 1 : null;
+      state.status === "ended" && type === "NEXT" ? service.index + 1 : atStart && type === "PREVIOUS" ? service.index - 1 : null;
     if (target === null || target < 0 || target >= service.items.length) return null;
     if (
       envelope.sessionId !== state.sessionId ||
