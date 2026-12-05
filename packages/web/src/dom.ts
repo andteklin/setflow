@@ -46,18 +46,26 @@ export function isTyping(target: EventTarget | null): boolean {
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
-export function load<T>(key: string, fallback: T): T {
+/**
+ * Where a preference lives: "local" is shared by every tab of this browser;
+ * "session" belongs to one tab only and survives its reloads.
+ */
+export type StorageArea = "local" | "session";
+
+const storage = (area: StorageArea): Storage => (area === "session" ? sessionStorage : localStorage);
+
+export function load<T>(key: string, fallback: T, area: StorageArea = "local"): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = storage(area).getItem(key);
     return raw === null ? fallback : (JSON.parse(raw) as T);
   } catch {
     return fallback;
   }
 }
 
-export function save(key: string, value: unknown): void {
+export function save(key: string, value: unknown, area: StorageArea = "local"): void {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    storage(area).setItem(key, JSON.stringify(value));
   } catch {
     // Private windows can refuse storage; preferences then last for this page only.
   }

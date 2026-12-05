@@ -6,6 +6,7 @@ import {
   previewLines,
   renderLines,
   serviceView,
+  withCapo,
   type DisplayMode,
 } from "../chart";
 import { h, mount } from "../dom";
@@ -45,6 +46,13 @@ export interface StageRendererOptions {
    * has its own transport.
    */
   navigation?: StageNavigation;
+
+  /**
+   * Capo fret for this screen (issue #31), read on every render: chords show
+   * the shapes to play and the header says so. Omitted (no capo) by the
+   * Control View tab, which shows the band's real key.
+   */
+  capo?: () => number;
 }
 
 /** Shown on the PREVIOUS / NEXT buttons while this screen may not send. */
@@ -114,6 +122,11 @@ export function stageRenderer(
     // Always the MD's position, so every Stage screen shows the same thing.
     const { current, next, repetition } = view;
 
+    // Chords as this screen reads them: moved for its capo, if any. Lyrics-only
+    // shows no chords, so a capo changes nothing there.
+    const capo = display === "chords" ? (options.capo?.() ?? 0) : 0;
+    const shapes = withCapo(view, capo);
+
     // PREVIOUS / NEXT for the whole band (issue #20). The host decides what a
     // press does at the edges (start, next song, reopen an ended song), as it
     // does for the MD's own buttons and clickers, and reports any refusal.
@@ -151,8 +164,11 @@ export function stageRenderer(
         service.position
           ? h("span", { class: "stage-position" }, service.position.toUpperCase())
           : null,
+        capo
+          ? h("span", { class: "stage-capo" }, shapes.key ? `CAPO ${capo} · ${shapes.key}` : `CAPO ${capo}`)
+          : null,
         view.key
-          ? h("span", { class: "stage-key" }, view.key)
+          ? h("span", { class: "stage-key", title: capo ? "Sounding key" : undefined }, view.key)
           : null,
       ),
     );
@@ -171,8 +187,8 @@ export function stageRenderer(
               ),
               PREVIEW_LINES,
             ),
-            view.semitones,
-            { mode: display, key: view.key },
+            shapes.semitones,
+            { mode: display, key: shapes.key },
           ),
         )
       : null;
@@ -286,8 +302,8 @@ export function stageRenderer(
               current.occ,
               current.section,
             ),
-            view.semitones,
-            { mode: display, key: view.key },
+            shapes.semitones,
+            { mode: display, key: shapes.key },
           ),
         );
       }

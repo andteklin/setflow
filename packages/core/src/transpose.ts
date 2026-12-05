@@ -67,6 +67,24 @@ function keyToSemitone(key: string): number {
   return semitone;
 }
 
+// Key names as charts usually write them: the spelling with the fewest accidentals.
+const SHAPE_MAJOR = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const SHAPE_MINOR = ["Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"];
+
+/**
+ * The key a capo'd player reads (issue #31): the chord shapes for `key` with a
+ * capo on fret `capo`, which sound `capo` semitones higher than they look. In F
+ * with capo 3 the shapes are D. Returns `key` unchanged for no capo or a key
+ * that isn't recognized.
+ */
+export function capoKey(key: string, capo: number): string {
+  const m = /^([A-Ga-g])([#b]?)(m(?!aj))?/.exec(key.trim());
+  const root = m ? NOTE_SEMITONES[m[1].toUpperCase() + m[2]] : undefined;
+  if (!m || root === undefined || capo % 12 === 0) return key;
+  const shapes = (((root - capo) % 12) + 12) % 12;
+  return (m[3] ? SHAPE_MINOR : SHAPE_MAJOR)[shapes];
+}
+
 /** Semitones from `fromKey` up to `toKey` (0–11). Only the root matters: "Am" → "Bm" is 2. */
 export function semitoneDistance(fromKey: string, toKey: string): number {
   return (keyToSemitone(toKey) - keyToSemitone(fromKey) + 12) % 12;
