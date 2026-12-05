@@ -196,7 +196,7 @@ Delivered with GitHub issues #3–#9:
 - **Setlist items.** Items carry `itemId`; `notes` is still to do.
 - **Setlist performance (most of M1).** A setlist can be performed as one service.
   - Every entry is pinned at "Start setlist". Today the pins live in the recovery snapshot, not yet in a `service_packages` table.
-  - The gateway moves between songs (NEXT after the end, PREVIOUS at Ready or on a song's first section). Clicker, MIDI and paired inputs get this for free.
+  - The gateway moves between songs (NEXT after the end, PREVIOUS at Ready or on a song's first section). PREVIOUS returns to the previous song where the band left it, usually its last section. Clicker, MIDI and paired inputs get this for free.
   - Recovery restores the setlist and entry.
   - Still to do: a separate "Prepare for service" step and a persisted, immutable package for sync (M6).
 - **Paired inputs.** Implemented as part of M8's presentation-clicker item.

@@ -12,6 +12,7 @@ import {
   type CommandEnvelope,
   type ParsedSong,
   type PerformanceCommand,
+  type PerformanceState,
 } from "@setflow/core";
 import { HttpError, resolveSongMap, summarizeSections, type Library } from "./library.js";
 import type { LiveStatus, RecoverySummary, ServiceStatus, SessionContent } from "./protocol.js";
@@ -45,8 +46,8 @@ interface Pin extends PinnedContent {
  * A setlist can be performed as one service (issue #7). Every entry is
  * pinned when the setlist starts, and the gateway moves between them: NEXT
  * after a song has ended loads the next song at Ready, and PREVIOUS at the
- * start of a song (Ready or its first section) goes back one. Each song is
- * still its own session with its own id.
+ * start of a song (Ready or its first section) goes back to the previous one
+ * where the band left it. Each song is still its own session with its own id.
  */
 export class LiveHost {
   private session: PerformanceSession | null = null;
@@ -132,6 +133,7 @@ export class LiveHost {
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= service.items.length) {
       throw new HttpError(400, `The setlist has no song ${typeof index === "number" ? index + 1 : index}`);
     }
+    this.leaveSong(service);
     service.index = index;
     this.begin(service.items[index], session.controllerId);
     return this.changed();
@@ -303,10 +305,12 @@ export class LiveHost {
    * clicker, MIDI and paired inputs all get it. Only these transitions qualify:
    * NEXT once the song has ended, and PREVIOUS at the very start of a song,
    * either at Ready or on its first section (unless vamping there, when
-   * PREVIOUS first just ends the vamp). The previous song loads fresh, at
-   * Ready. The envelope must pass the same session, controller and revision
-   * checks as any other command; otherwise it falls through and is handled
-   * as a normal command.
+   * PREVIOUS first just ends the vamp). NEXT loads the next song fresh, at
+   * Ready. PREVIOUS goes back to the previous song where the band left it:
+   * on the section it ended on, or wherever it was, or at Ready if it was
+   * never started. The envelope must pass the same session, controller and
+   * revision checks as any other command; otherwise it falls through and is
+   * handled as a normal command.
    */
   private changeSong(envelope: CommandEnvelope): CommandAck | null {
     if (this.lastSongChange?.commandId === envelope.commandId) {
@@ -331,13 +335,48 @@ export class LiveHost {
       return null;
     }
 
+    this.leaveSong(service);
     service.index = target;
-    this.begin(service.items[target], session.controllerId);
+    const left = type === "PREVIOUS" ? service.left?.[service.items[target].itemId] : undefined;
+    if (left) this.reopen(service.items[target], left, envelope);
+    else this.begin(service.items[target], session.controllerId);
     const next = this.session!.state;
     const ack: CommandAck = { commandId: envelope.commandId, accepted: true, duplicate: false, revision: next.revision, state: next };
     this.lastSongChange = ack;
     this.changed();
     return ack;
+  }
+
+  /** Remember where the band is leaving the loaded setlist entry, unless it never started. */
+  private leaveSong(service: ServiceSnapshot): void {
+    const state = this.session?.state;
+    if (!state || state.status === "ready") return;
+    service.left = { ...service.left, [service.items[service.index].itemId]: state };
+  }
+
+  /**
+   * Go back to a setlist entry where the band left it, as a new session. A
+   * song that had ended reopens on the section it ended on, by the engine's
+   * own PREVIOUS-after-the-end rule (issue #12).
+   */
+  private reopen(pin: ServiceItemPin, left: PerformanceState, envelope: CommandEnvelope): void {
+    this.begin(pin, envelope.controllerId);
+    const session = PerformanceSession.resume(left, {
+      sessionId: randomUUID(),
+      sectionIds: this.parsed!.sections.map((s) => s.id),
+      controllerId: envelope.controllerId,
+    });
+    this.session = session;
+    if (left.status === "ended") {
+      session.submit({
+        commandId: randomUUID(),
+        sessionId: session.sessionId,
+        expectedRevision: session.state.revision,
+        source: envelope.source,
+        controllerId: envelope.controllerId,
+        command: { type: "PREVIOUS" },
+      });
+    }
   }
 
   private requireSession(): PerformanceSession {
