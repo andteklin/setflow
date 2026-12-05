@@ -75,6 +75,111 @@ export function controlView(root: HTMLElement, live: LiveClient): () => void {
   const stage = stageRenderer("chords");
   mount(root, header, h("div", { class: "control-grid" }, sidebar, center, h("aside", { class: "live-panel" }, panel.el, inputs.el, midi.el)));
 
+  // Resizable live control panel
+  const controlGrid = root.querySelector<HTMLElement>(".control-grid")!;
+  const livePanelElement = root.querySelector<HTMLElement>(".live-panel")!;
+
+  const MIN_PANEL_WIDTH = 320;
+  const MAX_PANEL_WIDTH = 850;
+  const DEFAULT_PANEL_WIDTH = 380;
+  // The library column, and the least the song panel (and its Stage tab) keeps.
+  const LIBRARY_WIDTH = 250;
+  const MIN_CENTER_WIDTH = 600;
+
+  /** Clamp a width to the limits, leaving the song panel at least MIN_CENTER_WIDTH in this window. */
+  const clampPanelWidth = (width: number) => {
+    const roomLeft = window.innerWidth - LIBRARY_WIDTH - MIN_CENTER_WIDTH;
+    const max = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, roomLeft));
+    return Math.max(MIN_PANEL_WIDTH, Math.min(max, width));
+  };
+
+  // The width the MD chose. What is shown may be narrower in a small window,
+  // and returns to this when the window grows again.
+  let preferredWidth = Number(
+    localStorage.getItem("setflow.control.panelWidth")
+  ) || DEFAULT_PANEL_WIDTH;
+
+  let panelWidth = clampPanelWidth(preferredWidth);
+
+  const resizeHandle = h("div", {
+    class: "live-panel-resize",
+    title: "Drag to resize control panel",
+    role: "separator",
+    "aria-orientation": "vertical",
+    "aria-label": "Resize control panel",
+  });
+
+  livePanelElement.append(resizeHandle);
+
+  function applyPanelWidth() {
+    controlGrid.style.setProperty(
+      "--live-panel-width",
+      `${panelWidth}px`
+    );
+
+    resizeHandle.setAttribute(
+      "aria-valuenow",
+      String(panelWidth)
+    );
+  }
+
+  applyPanelWidth();
+
+  let resizing = false;
+  let startX = 0;
+  let startWidth = 0;
+
+  resizeHandle.addEventListener("pointerdown", (e: PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+
+    resizing = true;
+    startX = e.clientX;
+    startWidth = panelWidth;
+
+    resizeHandle.classList.add("dragging");
+    document.body.classList.add("resizing-panel");
+
+    resizeHandle.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  resizeHandle.addEventListener("pointermove", (e: PointerEvent) => {
+    if (!resizing) return;
+
+    // Dragging left expands the right-hand panel.
+    const delta = startX - e.clientX;
+
+    panelWidth = clampPanelWidth(startWidth + delta);
+    preferredWidth = panelWidth;
+
+    applyPanelWidth();
+  });
+
+  // Keep the song panel usable when the window shrinks.
+  const onWindowResize = () => {
+    panelWidth = clampPanelWidth(preferredWidth);
+    applyPanelWidth();
+  };
+
+  window.addEventListener("resize", onWindowResize);
+
+  function stopPanelResize() {
+    if (!resizing) return;
+
+    resizing = false;
+
+    resizeHandle.classList.remove("dragging");
+    document.body.classList.remove("resizing-panel");
+
+    localStorage.setItem(
+      "setflow.control.panelWidth",
+      String(preferredWidth)
+    );
+  }
+
+  resizeHandle.addEventListener("pointerup", stopPanelResize);
+  resizeHandle.addEventListener("pointercancel", stopPanelResize);
+
   function arrangement(): ArrangementView | undefined {
     return detail?.arrangements.find((a) => a.id === arrangementId);
   }
@@ -895,6 +1000,9 @@ export function controlView(root: HTMLElement, live: LiveClient): () => void {
 
     // Release the Stage renderer's resize listener and pending animation frame.
     stage.dispose();
+
+    document.body.classList.remove("resizing-panel");
+    window.removeEventListener("resize", onWindowResize);
 
     window.removeEventListener("beforeunload", beforeUnload);
   };
