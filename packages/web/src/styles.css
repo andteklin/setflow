@@ -558,6 +558,35 @@ body.resizing-panel * {
   overflow: hidden;
 }
 
+/*
+ * In Control the Stage tab is a box inside the page, so choose its layout
+ * from the box's own shape, not the window's: a tall, narrow tab in a
+ * landscape window uses the portrait layout, with the next section below the
+ * chart instead of a side column that crowds it out.
+ */
+.song-panel > .stage {
+  container: stage-tab / size;
+}
+
+/* Scoped to the tab so these outrank the window-based landscape rules further down. */
+@container stage-tab (orientation: portrait) {
+  .song-panel > .stage > .stage-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 1vh;
+  }
+
+  .song-panel > .stage .stage-next {
+    border-left: none;
+    border-top: 2px solid #333;
+    padding: 1vh 0 0;
+  }
+
+  .song-panel > .stage .stage-next-preview {
+    margin-top: 0.4vh;
+  }
+}
+
 
 .library {
   border-right: 1px solid var(--line);

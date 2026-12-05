@@ -82,15 +82,24 @@ export function controlView(root: HTMLElement, live: LiveClient): () => void {
   const MIN_PANEL_WIDTH = 320;
   const MAX_PANEL_WIDTH = 850;
   const DEFAULT_PANEL_WIDTH = 380;
+  // The library column, and the least the song panel (and its Stage tab) keeps.
+  const LIBRARY_WIDTH = 250;
+  const MIN_CENTER_WIDTH = 600;
 
-  let panelWidth = Number(
+  /** Clamp a width to the limits, leaving the song panel at least MIN_CENTER_WIDTH in this window. */
+  const clampPanelWidth = (width: number) => {
+    const roomLeft = window.innerWidth - LIBRARY_WIDTH - MIN_CENTER_WIDTH;
+    const max = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, roomLeft));
+    return Math.max(MIN_PANEL_WIDTH, Math.min(max, width));
+  };
+
+  // The width the MD chose. What is shown may be narrower in a small window,
+  // and returns to this when the window grows again.
+  let preferredWidth = Number(
     localStorage.getItem("setflow.control.panelWidth")
   ) || DEFAULT_PANEL_WIDTH;
 
-  panelWidth = Math.max(
-    MIN_PANEL_WIDTH,
-    Math.min(MAX_PANEL_WIDTH, panelWidth)
-  );
+  let panelWidth = clampPanelWidth(preferredWidth);
 
   const resizeHandle = h("div", {
     class: "live-panel-resize",
@@ -140,13 +149,19 @@ export function controlView(root: HTMLElement, live: LiveClient): () => void {
     // Dragging left expands the right-hand panel.
     const delta = startX - e.clientX;
 
-    panelWidth = Math.max(
-      MIN_PANEL_WIDTH,
-      Math.min(MAX_PANEL_WIDTH, startWidth + delta)
-    );
+    panelWidth = clampPanelWidth(startWidth + delta);
+    preferredWidth = panelWidth;
 
     applyPanelWidth();
   });
+
+  // Keep the song panel usable when the window shrinks.
+  const onWindowResize = () => {
+    panelWidth = clampPanelWidth(preferredWidth);
+    applyPanelWidth();
+  };
+
+  window.addEventListener("resize", onWindowResize);
 
   function stopPanelResize() {
     if (!resizing) return;
@@ -158,7 +173,7 @@ export function controlView(root: HTMLElement, live: LiveClient): () => void {
 
     localStorage.setItem(
       "setflow.control.panelWidth",
-      String(panelWidth)
+      String(preferredWidth)
     );
   }
 
@@ -987,6 +1002,7 @@ export function controlView(root: HTMLElement, live: LiveClient): () => void {
     stage.dispose();
 
     document.body.classList.remove("resizing-panel");
+    window.removeEventListener("resize", onWindowResize);
 
     window.removeEventListener("beforeunload", beforeUnload);
   };
